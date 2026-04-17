@@ -1,0 +1,84 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // ===============================================================
+    // Assumed Data Model
+    // ===============================================================
+    //
+    // Collection: resources
+    // Fields:
+    //   - title: string (required, 1-200 chars)
+    //   - description: string (optional, 0-1000 chars)
+    //   - level: string (required, enum: primary, middle, high)
+    //   - grade: string (required)
+    //   - subject: string (required)
+    //   - trimester: number (required, 1-3)
+    //   - type: string (required, enum: exam, lesson, exercise, summary)
+    //   - fileUrl: string (required, URL)
+    //   - authorId: string (required, UID)
+    //   - createdAt: string (required, ISO8601)
+    //   - updatedAt: string (required, ISO8601)
+    //   - views: number (required, >= 0)
+    //   - downloads: number (required, >= 0)
+    //
+    // Collection: users
+    // Fields:
+    //   - email: string (required, email)
+    //   - displayName: string (optional)
+    //   - role: string (required, enum: admin, student)
+    //   - createdAt: string (required, ISO8601)
+    //
+    // ===============================================================
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+    
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isAuthenticated() && 
+        (get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin' ||
+         (request.auth.token.email == "2oufik54messaoudi@gmail.com" && request.auth.token.email_verified == true));
+    }
+
+    function isValidResource(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 200 &&
+             data.level in ['primary', 'middle', 'high'] &&
+             data.trimester in [1, 2, 3] &&
+             data.type in ['exam', 'lesson', 'exercise', 'summary'] &&
+             data.fileUrl is string && data.fileUrl.matches("^https://.*") &&
+             data.views is number && data.views >= 0 &&
+             data.downloads is number && data.downloads >= 0;
+    }
+
+    function isValidUser(data) {
+      return data.email is string && data.email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}$") &&
+             data.role in ['admin', 'student'];
+    }
+
+    // ===============================================================
+    // Rules
+    // ===============================================================
+
+    match /users/{userId} {
+      allow read: if isAuthenticated();
+      allow create: if isAuthenticated() && isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role == 'student';
+      allow update: if isAdmin() || (isOwner(userId) && isValidUser(request.resource.data) && request.resource.data.role == resource.data.role);
+    }
+
+    match /resources/{resourceId} {
+      allow read: if true; // Publicly readable
+      allow create: if isAdmin() && isValidResource(request.resource.data);
+      allow update: if (isAdmin() && isValidResource(request.resource.data)) || 
+                      (isAuthenticated() && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['views', 'downloads']));
+      allow delete: if isAdmin();
+    }
+  }
+}
